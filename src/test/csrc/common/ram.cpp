@@ -379,6 +379,10 @@ void difftest_ram_write(uint64_t wIdx, uint64_t wdata, uint64_t wmask) {
   }
 }
 
+uint64_t difftest_ram_size() {
+  return simMemory ? simMemory->get_size() : DEFAULT_EMU_RAM_SIZE;
+}
+
 uint64_t pmem_read(uint64_t raddr) {
   if (raddr % sizeof(uint64_t)) {
     printf("Warning: pmem_read only supports 64-bit aligned memory access\n");

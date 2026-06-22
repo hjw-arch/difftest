@@ -22,6 +22,8 @@
 #include "refproxy.h"
 #include "stopwatch.h"
 
+void init_ref_at_first_observation(RefProxy *proxy, const DiffTestRegState &regs, uint64_t pc);
+
 #ifdef CONFIG_DIFFTEST_CHECKER_PERF
 #include <cxxabi.h>
 #endif
@@ -179,7 +181,7 @@ public:
 #else
   static const uint64_t timeout_scale = 1;
 #endif // CONFIG_DIFFTEST_SQUASH
-#if defined(CPU_NUTSHELL) || defined(CPU_ROCKET_CHIP)
+#if defined(CPU_NUTSHELL) || defined(CPU_ROCKET_CHIP) || defined(CPU_IBEX)
   static const uint64_t first_commit_limit = 1000;
 #elif defined(CPU_XIANGSHAN)
   static const uint64_t first_commit_limit = 15000;

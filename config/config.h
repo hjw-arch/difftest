@@ -22,6 +22,7 @@
 #if defined(CPU_NUTSHELL)
 #elif defined(CPU_XIANGSHAN)
 #elif defined(CPU_ROCKET_CHIP)
+#elif defined(CPU_IBEX)
 #else
 // This is the default CPU
 #define CPU_NUTSHELL
@@ -46,6 +47,8 @@ extern uint64_t FIRST_INST_ADDRESS;
 // first valid instruction's address, difftest starts from this instruction
 #if defined(CPU_NUTSHELL)
 #define _FIRST_INST_ADDRESS 0x80000000UL
+#elif defined(CPU_IBEX)
+#define _FIRST_INST_ADDRESS 0x80000080UL
 #elif defined(CPU_XIANGSHAN) || defined(CPU_ROCKET_CHIP)
 #define _FIRST_INST_ADDRESS 0x10000000UL
 #endif

@@ -54,6 +54,11 @@ void ArchEventChecker::clear_valid(DifftestArchEvent &probe) {
 }
 
 int ArchEventChecker::check(const DifftestArchEvent &probe) {
+  if (!state->has_commit) {
+    init_ref_at_first_observation(proxy, get_regs(), probe.exceptionPC);
+    state->has_commit = true;
+  }
+
   // interrupt has a higher priority than exception
   // TODO: we should ensure they don't happen at the same time
   if (probe.interrupt) {

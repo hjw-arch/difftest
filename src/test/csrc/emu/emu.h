@@ -22,6 +22,9 @@
 #include "dut.h"
 #include "lightsss.h"
 #include "simulator.h"
+#ifdef DELTA_COVER
+#include <fstream>
+#endif
 #include <sys/types.h>
 
 class Emulator final : public DUT {
@@ -34,6 +37,10 @@ private:
 #if VM_COVERAGE == 1
   VerilatedCovContext *coverage = NULL;
 #endif // VM_COVERAGE
+#ifdef DELTA_COVER
+  std::ofstream cover_state_stream;
+  uint64_t cover_state_cycles = 0;
+#endif
 
   // emu control variable
   uint64_t cycles;
@@ -69,6 +76,11 @@ private:
 
 #if VM_COVERAGE == 1
   void save_coverage();
+#endif
+#ifdef DELTA_COVER
+  void init_cover_state_stream();
+  void record_cover_state_cycle();
+  void finish_cover_state_stream();
 #endif
 
   void fork_child_init();

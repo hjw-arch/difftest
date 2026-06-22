@@ -19,6 +19,17 @@
 #include "flash.h"
 #include "ram.h"
 
+void init_ref_at_first_observation(RefProxy *proxy, const DiffTestRegState &regs, uint64_t pc) {
+  proxy->flash_init((const uint8_t *)flash_dev.base, flash_dev.img_size, flash_dev.img_path);
+  simMemory->clone_on_demand(
+      [proxy](uint64_t offset, void *src, size_t n) {
+        uint64_t dest_addr = PMEM_BASE + offset;
+        proxy->mem_init(dest_addr, src, n, DUT_TO_REF);
+      },
+      true);
+  proxy->regcpy(&regs, pc);
+}
+
 bool FirstInstrCommitChecker::get_valid(const DifftestInstrCommit &probe) {
   return !state->has_commit && probe.valid;
 }
@@ -29,14 +40,7 @@ void FirstInstrCommitChecker::clear_valid(DifftestInstrCommit &probe) {
 
 int FirstInstrCommitChecker::check(const DifftestInstrCommit &probe) {
   Info("The first instruction of core %d has commited. Difftest enabled. \n", state->coreid);
-  proxy->flash_init((const uint8_t *)flash_dev.base, flash_dev.img_size, flash_dev.img_path);
-  simMemory->clone_on_demand(
-      [this](uint64_t offset, void *src, size_t n) {
-        uint64_t dest_addr = PMEM_BASE + offset;
-        proxy->mem_init(dest_addr, src, n, DUT_TO_REF);
-      },
-      true);
-  proxy->regcpy(&get_regs(), FIRST_INST_ADDRESS);
+  init_ref_at_first_observation(proxy, get_regs(), probe.pc);
   // Do not reconfig simulator 'proxy->update_config(&nemu_config)' here:
   // If this is main sim thread, simulator has its own initial config
   // If this process is checkpoint wakeuped, simulator's config has already been updated,

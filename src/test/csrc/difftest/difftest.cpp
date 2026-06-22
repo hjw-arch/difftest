@@ -553,6 +553,20 @@ inline int Difftest::check_all() {
       return DiffTestChecker::STATE_TRAP;
     }
 #endif
+    // Golden-differential oracle (DIFFTEST_ORACLE_CONTINUE): instead of aborting at
+    // the first divergence, print it, then fully realign the reference to the DUT's
+    // current architectural state (xrf+csr+pc via DUT_TO_REF) and keep running, so
+    // a single run logs EVERY divergence vs the golden.  The harness then takes the
+    // set difference of the buggy and fixed divergence traces to separate the
+    // commit-real bug from Ibex-vs-Spike artifacts (and to expose a real bug hidden
+    // behind a leading common artifact).  Default (env unset): abort as before.
+    static const bool oracle_continue = (getenv("DIFFTEST_ORACLE_CONTINUE") != nullptr);
+    if (oracle_continue) {
+      display();   // prints "<field> different at pc ..." (reads DUT vs ref → before realign)
+      proxy->regcpy(&dut->regs, pc_mismatch ? dut_commit_batch_pc : proxy->state.pc);
+      pc_mismatch = false;
+      return DiffTestChecker::STATE_OK;
+    }
 #ifdef FUZZER_LIB
     stats.exit_code = SimExitCode::difftest;
 #endif // FUZZER_LIB
