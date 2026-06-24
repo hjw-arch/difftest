@@ -53,17 +53,16 @@ extern remote_bitbang_t *jtag;
 #ifdef DELTA_COVER
 namespace {
 #ifndef DELTA_COVER_NUM_DT_GROUPS_VALUE
-#define DELTA_COVER_NUM_DT_GROUPS_VALUE 3
+#error "DELTA_COVER_NUM_DT_GROUPS_VALUE must be generated from delta_transducer_groups.json"
 #endif
 #ifndef DELTA_COVER_STATE_BITS_VALUE
-#define DELTA_COVER_STATE_BITS_VALUE 16
+#error "DELTA_COVER_STATE_BITS_VALUE must be generated from delta_transducer_groups.json"
 #endif
 #ifndef DELTA_COVER_DTG_STATE_BITS_VALUE
-#define DELTA_COVER_DTG_STATE_BITS_VALUE \
-  (DELTA_COVER_NUM_DT_GROUPS_VALUE * DELTA_COVER_STATE_BITS_VALUE)
+#error "DELTA_COVER_DTG_STATE_BITS_VALUE must be generated from delta_transducer_groups.json"
 #endif
 #ifndef DELTA_COVER_DTG_METADATA_BITS_VALUE
-#define DELTA_COVER_DTG_METADATA_BITS_VALUE 1
+#error "DELTA_COVER_DTG_METADATA_BITS_VALUE must be generated from delta_transducer_groups.json"
 #endif
 #ifndef DELTA_COVER_PAIR_ID_VALUE
 #define DELTA_COVER_PAIR_ID_VALUE
