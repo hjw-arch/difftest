@@ -71,8 +71,13 @@ static inline void print_help(const char *file) {
   printf("      --ram-size=SIZE        simulation memory size, for example 8GB / 128MB\n");
   printf("      --cst-file=FILE        load constantin from FILE, stdin, or default init values\n");
   printf("      --enable-fork          enable folking child processes to debug\n");
+#ifdef CONFIG_NO_DIFFTEST
+  printf("      --no-diff              differential testing is disabled in this build\n");
+  printf("      --diff=PATH            unavailable in this no-diff build\n");
+#else
   printf("      --no-diff              disable differential testing\n");
   printf("      --diff=PATH            set the path of REF for differential testing\n");
+#endif
   printf("      --enable-jtag          enable remote bitbang server\n");
   printf("      --remote-jtag-port     specify remote bitbang port\n");
 #ifdef WITH_DRAMSIM3
@@ -167,8 +172,14 @@ CommonArgs parse_args(int argc, const char *argv[]) {
           case 1: args.enable_waveform = true; continue;
           case 2: args.enable_snapshot = true; continue;
           case 3: args.force_dump_result = true; continue;
-#ifndef CONFIG_NO_DIFFTEST
-          case 4: difftest_ref_so = optarg; continue;
+          case 4:
+#ifdef CONFIG_NO_DIFFTEST
+            printf("[ERROR] --diff was passed to an emulator built with CONFIG_NO_DIFFTEST. "
+                   "Build the differential-testing emulator or use --no-diff.\n");
+            exit(EINVAL);
+#else
+            difftest_ref_so = optarg;
+            continue;
 #endif // CONFIG_NO_DIFFTEST
           case 5: args.enable_diff = false; continue;
           case 6: args.enable_fork = true; continue;

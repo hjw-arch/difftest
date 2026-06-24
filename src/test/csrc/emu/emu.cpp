@@ -23,7 +23,6 @@
 #include "remote_bitbang.h"
 #include "sdcard.h"
 #ifdef DELTA_COVER
-#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -57,8 +56,20 @@ namespace {
 #define DELTA_COVER_NUM_DT_GROUPS_VALUE 3
 #endif
 #ifndef DELTA_COVER_STATE_BITS_VALUE
-#define DELTA_COVER_STATE_BITS_VALUE 12
+#define DELTA_COVER_STATE_BITS_VALUE 16
 #endif
+#ifndef DELTA_COVER_DTG_STATE_BITS_VALUE
+#define DELTA_COVER_DTG_STATE_BITS_VALUE \
+  (DELTA_COVER_NUM_DT_GROUPS_VALUE * DELTA_COVER_STATE_BITS_VALUE)
+#endif
+#ifndef DELTA_COVER_DTG_METADATA_BITS_VALUE
+#define DELTA_COVER_DTG_METADATA_BITS_VALUE 1
+#endif
+#ifndef DELTA_COVER_PAIR_ID_VALUE
+#define DELTA_COVER_PAIR_ID_VALUE
+#endif
+#define DELTA_COVER_STRINGIFY_IMPL(value) #value
+#define DELTA_COVER_STRINGIFY(value) DELTA_COVER_STRINGIFY_IMPL(value)
 #ifndef DELTA_COVER_HAS_IO_STATE_VALUE
 #define DELTA_COVER_HAS_IO_STATE_VALUE 0
 #endif
@@ -68,9 +79,7 @@ namespace {
 #ifndef DELTA_COVER_IO_STATE_FIELD_BITS_VALUE
 #define DELTA_COVER_IO_STATE_FIELD_BITS_VALUE DELTA_COVER_STATE_BITS_VALUE
 #endif
-constexpr const char *kDeltaCoverPairId = "ibex_fix_009_secure_false_mem_resp";
-constexpr const char *kDeltaCoverBuggySha = "b94364ab5808833bfab228f9c35d7852795866fd";
-constexpr const char *kDeltaCoverFixedSha = "5977d4e3a0433e96d43a9225bae941a216ecac8e";
+constexpr const char *kDeltaCoverPairId = DELTA_COVER_STRINGIFY(DELTA_COVER_PAIR_ID_VALUE);
 constexpr size_t kDeltaCoverNumDtGroups = DELTA_COVER_NUM_DT_GROUPS_VALUE;
 constexpr size_t kDeltaCoverStateBits = DELTA_COVER_STATE_BITS_VALUE;
 constexpr bool kDeltaCoverHasIoState = DELTA_COVER_HAS_IO_STATE_VALUE != 0;
@@ -83,18 +92,24 @@ constexpr size_t kDeltaCoverIoStateFields =
         ? (kDeltaCoverIoStateBits / kDeltaCoverIoStateFieldBits)
         : 0;
 constexpr size_t kDeltaCoverDtgStateBits =
-    kDeltaCoverNumDtGroups * kDeltaCoverStateBits;
+    DELTA_COVER_DTG_STATE_BITS_VALUE;
 constexpr size_t kDeltaCoverDtgStateBytes =
     (kDeltaCoverDtgStateBits + 7) / 8;
+constexpr size_t kDeltaCoverDtgCovAddrBits = kDeltaCoverDtgStateBits;
+constexpr size_t kDeltaCoverDtgCovAddrBytes =
+    (kDeltaCoverDtgCovAddrBits + 7) / 8;
+constexpr size_t kDeltaCoverDtgCovSumBits = 30;
+constexpr size_t kDeltaCoverDtgCovSumBytes = 4;
+constexpr size_t kDeltaCoverDtgMetadataBits =
+    DELTA_COVER_DTG_METADATA_BITS_VALUE;
+constexpr size_t kDeltaCoverDtgMetadataBytes =
+    (kDeltaCoverDtgMetadataBits + 7) / 8;
 constexpr size_t kDeltaCoverIoStateBytes =
     (kDeltaCoverIoStateBits + 7) / 8;
 constexpr size_t kDeltaCoverGroupStateBytes =
     (kDeltaCoverStateBits + 7) / 8;
 constexpr size_t kDeltaCoverIoStateFieldBytes =
     (kDeltaCoverIoStateFieldBits + 7) / 8;
-constexpr size_t COVER_COUNTER_BYTES = 4;
-constexpr size_t COVER_COUNTER_STREAM_BITS = COVER_COUNTER_BYTES * 8;
-constexpr size_t COVER_COUNTER_PORT_BITS = 30;
 constexpr size_t COVER_COMMIT_VALID_BITS = 1;
 constexpr size_t COVER_COMMIT_VALID_BYTES = 1;
 constexpr size_t COVER_COMMIT_PC_BITS = 32;
@@ -104,19 +119,23 @@ constexpr size_t COVER_COMMIT_INSN_BYTES = 4;
 constexpr size_t COVER_COMMIT_ORDER_BITS = 64;
 constexpr size_t COVER_COMMIT_ORDER_BYTES = 8;
 constexpr size_t COVER_STATE_ROW_BYTES =
-    (5 * kDeltaCoverDtgStateBytes) +
+    kDeltaCoverDtgStateBytes +
+    kDeltaCoverDtgCovAddrBytes +
+    kDeltaCoverDtgCovSumBytes +
+    kDeltaCoverDtgMetadataBytes +
     kDeltaCoverIoStateBytes +
-    ((7 + (2 * kDeltaCoverNumDtGroups)) * COVER_COUNTER_BYTES) +
     COVER_COMMIT_VALID_BYTES +
     COVER_COMMIT_PC_BYTES +
     COVER_COMMIT_INSN_BYTES +
     COVER_COMMIT_ORDER_BYTES;
 
+constexpr const char *COVER_DTG_STATE_BUS = "dr_dtg_state";
+constexpr const char *COVER_DTG_COV_ADDR_BUS = "dr_dtg_cov_read_addr";
+constexpr const char *COVER_DTG_COVSUM_BUS = "dr_dtg_covSum";
+constexpr const char *COVER_DTG_METADATA_BUS = "dr_dtg_metadata";
+
 static_assert(kDeltaCoverDtgStateBits > 0, "Delta cover state width must be non-zero");
-static_assert(kDeltaCoverDtgStateBits <= 64,
-              "cover stream writer expects a scalar Verilator state bus");
-static_assert(kDeltaCoverNumDtGroups <= 3,
-              "ibex difftest cover stream writer supports up to three DT groups");
+static_assert(kDeltaCoverDtgMetadataBits > 0, "Delta cover metadata width must be non-zero");
 static_assert(!kDeltaCoverHasIoState || kDeltaCoverIoStateBits > 0,
               "io_state width must be non-zero when enabled");
 static_assert(!kDeltaCoverHasIoState || kDeltaCoverIoStateFieldBits > 0,
@@ -130,6 +149,27 @@ constexpr uint64_t bit_mask(size_t bits) {
 }
 
 constexpr uint64_t kDeltaCoverDtgStateMask = bit_mask(kDeltaCoverDtgStateBits);
+constexpr uint64_t kDeltaCoverDtgMetadataMask = bit_mask(kDeltaCoverDtgMetadataBits);
+
+#if DELTA_COVER_DTG_STATE_BITS_VALUE > 64
+#define WRITE_DTG_STATE_PORT(stream, top, port_name) \
+  write_little_endian_words((stream), (top)->port_name.data(), kDeltaCoverDtgStateBytes)
+#else
+#define WRITE_DTG_STATE_PORT(stream, top, port_name) \
+  write_little_endian((stream), \
+                      static_cast<uint64_t>((top)->port_name) & kDeltaCoverDtgStateMask, \
+                      kDeltaCoverDtgStateBytes)
+#endif
+
+#if DELTA_COVER_DTG_METADATA_BITS_VALUE > 64
+#define WRITE_DTG_METADATA_PORT(stream, top, port_name) \
+  write_little_endian_words((stream), (top)->port_name.data(), kDeltaCoverDtgMetadataBytes)
+#else
+#define WRITE_DTG_METADATA_PORT(stream, top, port_name) \
+  write_little_endian((stream), \
+                      static_cast<uint64_t>((top)->port_name) & kDeltaCoverDtgMetadataMask, \
+                      kDeltaCoverDtgMetadataBytes)
+#endif
 
 #ifdef VERILATOR
 template <typename Tag, typename Tag::type M>
@@ -182,22 +222,6 @@ void write_manifest_group_field(std::ofstream &manifest,
            << ",\"byte_offset\":" << byte_offset
            << ",\"bits\":" << kDeltaCoverStateBits
            << ",\"bytes\":" << kDeltaCoverGroupStateBytes << "}";
-}
-
-void write_manifest_counter_field(std::ofstream &manifest,
-                                  const char *name,
-                                  size_t byte_offset,
-                                  bool &first) {
-  if (!first) {
-    manifest << ",\n";
-  }
-  first = false;
-  manifest << "    {\"name\":\"" << name
-           << "\",\"bit_lo\":0,\"bit_hi\":" << (COVER_COUNTER_STREAM_BITS - 1)
-           << ",\"bits\":" << COVER_COUNTER_STREAM_BITS
-           << ",\"port_bits\":" << COVER_COUNTER_PORT_BITS
-           << ",\"bytes\":" << COVER_COUNTER_BYTES
-           << ",\"byte_offset\":" << byte_offset << "}";
 }
 
 void write_manifest_scalar_field(std::ofstream &manifest,
@@ -880,21 +904,11 @@ void Emulator::record_cover_state_cycle() {
 
 #ifdef VERILATOR
   VSimTop *top = get_verilator_dut(dut_ptr);
-  const uint64_t input_state =
-      static_cast<uint64_t>(top->dr_dtg_input_state) & kDeltaCoverDtgStateMask;
-  const uint64_t output_state =
-      static_cast<uint64_t>(top->dr_dtg_output_state) & kDeltaCoverDtgStateMask;
-  const uint64_t ctx_state =
-      static_cast<uint64_t>(top->dr_dtg_ctx_state) & kDeltaCoverDtgStateMask;
-  const uint64_t resp_state =
-      static_cast<uint64_t>(top->dr_dtg_resp_state) & kDeltaCoverDtgStateMask;
-  const uint64_t prop_state =
-      static_cast<uint64_t>(top->dr_dtg_prop_state) & kDeltaCoverDtgStateMask;
-  write_little_endian(cover_state_stream, input_state, kDeltaCoverDtgStateBytes);
-  write_little_endian(cover_state_stream, output_state, kDeltaCoverDtgStateBytes);
-  write_little_endian(cover_state_stream, ctx_state, kDeltaCoverDtgStateBytes);
-  write_little_endian(cover_state_stream, resp_state, kDeltaCoverDtgStateBytes);
-  write_little_endian(cover_state_stream, prop_state, kDeltaCoverDtgStateBytes);
+  WRITE_DTG_STATE_PORT(cover_state_stream, top, dr_dtg_state);
+  WRITE_DTG_STATE_PORT(cover_state_stream, top, dr_dtg_cov_read_addr);
+  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_covSum),
+                      kDeltaCoverDtgCovSumBytes);
+  WRITE_DTG_METADATA_PORT(cover_state_stream, top, dr_dtg_metadata);
 #if DELTA_COVER_HAS_IO_STATE_VALUE
 #if DELTA_COVER_IO_STATE_BITS_VALUE > 64
   write_little_endian_words(cover_state_stream, top->io_state.data(),
@@ -904,40 +918,6 @@ void Emulator::record_cover_state_cycle() {
                       kDeltaCoverIoStateBytes);
 #endif
 #endif
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_input_covSum),
-                      COVER_COUNTER_BYTES);
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_output_covSum),
-                      COVER_COUNTER_BYTES);
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_ctx_covSum),
-                      COVER_COUNTER_BYTES);
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_resp_covSum),
-                      COVER_COUNTER_BYTES);
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_prop_covSum),
-                      COVER_COUNTER_BYTES);
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_input_covSum_g0),
-                      COVER_COUNTER_BYTES);
-#if DELTA_COVER_NUM_DT_GROUPS_VALUE >= 2
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_input_covSum_g1),
-                      COVER_COUNTER_BYTES);
-#endif
-#if DELTA_COVER_NUM_DT_GROUPS_VALUE >= 3
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_input_covSum_g2),
-                      COVER_COUNTER_BYTES);
-#endif
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_output_covSum_g0),
-                      COVER_COUNTER_BYTES);
-#if DELTA_COVER_NUM_DT_GROUPS_VALUE >= 2
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_output_covSum_g1),
-                      COVER_COUNTER_BYTES);
-#endif
-#if DELTA_COVER_NUM_DT_GROUPS_VALUE >= 3
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_output_covSum_g2),
-                      COVER_COUNTER_BYTES);
-#endif
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->dr_dtg_covSum),
-                      COVER_COUNTER_BYTES);
-  write_little_endian(cover_state_stream, static_cast<uint64_t>(top->io_covSum),
-                      COVER_COUNTER_BYTES);
   write_little_endian(cover_state_stream,
                       static_cast<uint64_t>(top->cover_commit_valid != 0),
                       COVER_COMMIT_VALID_BYTES);
@@ -978,69 +958,38 @@ void Emulator::finish_cover_state_stream() {
 
   manifest << "{\n"
            << "  \"pair_id\":\"" << kDeltaCoverPairId << "\",\n"
-           << "  \"buggy_sha\":\"" << kDeltaCoverBuggySha << "\",\n"
-           << "  \"fixed_sha\":\"" << kDeltaCoverFixedSha << "\",\n"
            << "  \"num_dt_groups\":" << kDeltaCoverNumDtGroups << ",\n"
            << "  \"state_bits\":" << kDeltaCoverStateBits << ",\n"
+           << "  \"dtg_state_bus_count\":1,\n"
+           << "  \"dtg_state_bus_bits\":" << kDeltaCoverDtgStateBits << ",\n"
            << "  \"total_dr_dtg_width\":" << kDeltaCoverDtgStateBits << ",\n"
+           << "  \"dtg_cov_read_addr_bits\":" << kDeltaCoverDtgCovAddrBits << ",\n"
+           << "  \"dtg_covSum_bits\":" << kDeltaCoverDtgCovSumBits << ",\n"
+           << "  \"dtg_metadata_bits\":" << kDeltaCoverDtgMetadataBits << ",\n"
            << "  \"io_state_bits\":" << kDeltaCoverIoStateBits << ",\n"
            << "  \"io_state_field_bits\":" << kDeltaCoverIoStateFieldBits << ",\n"
-           << "  \"counter_port_bits\":" << COVER_COUNTER_PORT_BITS << ",\n"
            << "  \"buses\": [\n"
            << "  ";
-  write_manifest_bus(manifest, "dr_dtg_input_state", kDeltaCoverDtgStateBits,
+  write_manifest_bus(manifest, COVER_DTG_STATE_BUS, kDeltaCoverDtgStateBits,
                      kDeltaCoverDtgStateBytes, false);
   manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_output_state", kDeltaCoverDtgStateBits,
-                     kDeltaCoverDtgStateBytes, false);
+  write_manifest_bus(manifest, COVER_DTG_COV_ADDR_BUS,
+                     kDeltaCoverDtgCovAddrBits,
+                     kDeltaCoverDtgCovAddrBytes, false);
   manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_ctx_state", kDeltaCoverDtgStateBits,
-                     kDeltaCoverDtgStateBytes, false);
+  write_manifest_bus(manifest, COVER_DTG_COVSUM_BUS,
+                     kDeltaCoverDtgCovSumBits,
+                     kDeltaCoverDtgCovSumBytes, false);
   manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_resp_state", kDeltaCoverDtgStateBits,
-                     kDeltaCoverDtgStateBytes, false);
+  write_manifest_bus(manifest, COVER_DTG_METADATA_BUS,
+                     kDeltaCoverDtgMetadataBits,
+                     kDeltaCoverDtgMetadataBytes, false);
   manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_prop_state", kDeltaCoverDtgStateBits,
-                     kDeltaCoverDtgStateBytes, false);
 #if DELTA_COVER_HAS_IO_STATE_VALUE
-  manifest << "  ";
   write_manifest_bus(manifest, "io_state", kDeltaCoverIoStateBits,
                      kDeltaCoverIoStateBytes, false);
+  manifest << "  ";
 #endif
-  manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_input_covSum", COVER_COUNTER_STREAM_BITS,
-                     COVER_COUNTER_BYTES, false);
-  manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_output_covSum", COVER_COUNTER_STREAM_BITS,
-                     COVER_COUNTER_BYTES, false);
-  manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_ctx_covSum", COVER_COUNTER_STREAM_BITS,
-                     COVER_COUNTER_BYTES, false);
-  manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_resp_covSum", COVER_COUNTER_STREAM_BITS,
-                     COVER_COUNTER_BYTES, false);
-  manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_prop_covSum", COVER_COUNTER_STREAM_BITS,
-                     COVER_COUNTER_BYTES, false);
-  for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    std::string name = "dr_dtg_input_covSum_g" + std::to_string(group);
-    manifest << "  ";
-    write_manifest_bus(manifest, name.c_str(), COVER_COUNTER_STREAM_BITS,
-                       COVER_COUNTER_BYTES, false);
-  }
-  for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    std::string name = "dr_dtg_output_covSum_g" + std::to_string(group);
-    manifest << "  ";
-    write_manifest_bus(manifest, name.c_str(), COVER_COUNTER_STREAM_BITS,
-                       COVER_COUNTER_BYTES, false);
-  }
-  manifest << "  ";
-  write_manifest_bus(manifest, "dr_dtg_covSum", COVER_COUNTER_STREAM_BITS,
-                     COVER_COUNTER_BYTES, false);
-  manifest << "  ";
-  write_manifest_bus(manifest, "io_covSum", COVER_COUNTER_STREAM_BITS,
-                     COVER_COUNTER_BYTES, false);
-  manifest << "  ";
   write_manifest_bus(manifest, "cover_commit_valid", COVER_COMMIT_VALID_BITS,
                      COVER_COMMIT_VALID_BYTES, false);
   manifest << "  ";
@@ -1056,72 +1005,66 @@ void Emulator::finish_cover_state_stream() {
            << "  \"fields\": [\n";
 
   bool first_field = true;
+  size_t payload_offset = 0;
+#if DELTA_COVER_DTG_STATE_BITS_VALUE == \
+    (DELTA_COVER_NUM_DT_GROUPS_VALUE * DELTA_COVER_STATE_BITS_VALUE)
   for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    write_manifest_group_field(manifest, "dr_dtg_input_state", "dr_dtg_input_state",
-                               group, 0, first_field);
+    write_manifest_group_field(manifest, COVER_DTG_STATE_BUS,
+                               COVER_DTG_STATE_BUS, group,
+                               payload_offset, first_field);
   }
+#else
+  write_manifest_scalar_field(manifest, COVER_DTG_STATE_BUS,
+                              kDeltaCoverDtgStateBits,
+                              kDeltaCoverDtgStateBytes,
+                              payload_offset, first_field);
+#endif
+  payload_offset += kDeltaCoverDtgStateBytes;
+#if DELTA_COVER_DTG_STATE_BITS_VALUE == \
+    (DELTA_COVER_NUM_DT_GROUPS_VALUE * DELTA_COVER_STATE_BITS_VALUE)
   for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    write_manifest_group_field(manifest, "dr_dtg_output_state", "dr_dtg_output_state",
-                               group, kDeltaCoverDtgStateBytes, first_field);
+    write_manifest_group_field(manifest, "dr_dtg_cov_read_addr",
+                               COVER_DTG_COV_ADDR_BUS, group,
+                               payload_offset, first_field);
   }
-  for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    write_manifest_group_field(manifest, "dr_dtg_ctx_state", "dr_dtg_ctx_state",
-                               group, 2 * kDeltaCoverDtgStateBytes, first_field);
-  }
-  for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    write_manifest_group_field(manifest, "dr_dtg_resp_state", "dr_dtg_resp_state",
-                               group, 3 * kDeltaCoverDtgStateBytes, first_field);
-  }
-  for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    write_manifest_group_field(manifest, "dr_dtg_prop_state", "dr_dtg_prop_state",
-                               group, 4 * kDeltaCoverDtgStateBytes, first_field);
-  }
-  const size_t io_state_offset = 5 * kDeltaCoverDtgStateBytes;
+#else
+  write_manifest_scalar_field(manifest, COVER_DTG_COV_ADDR_BUS,
+                              kDeltaCoverDtgCovAddrBits,
+                              kDeltaCoverDtgCovAddrBytes,
+                              payload_offset, first_field);
+#endif
+  payload_offset += kDeltaCoverDtgCovAddrBytes;
+  write_manifest_scalar_field(manifest, COVER_DTG_COVSUM_BUS,
+                              kDeltaCoverDtgCovSumBits,
+                              kDeltaCoverDtgCovSumBytes,
+                              payload_offset, first_field);
+  payload_offset += kDeltaCoverDtgCovSumBytes;
+  write_manifest_scalar_field(manifest, COVER_DTG_METADATA_BUS,
+                              kDeltaCoverDtgMetadataBits,
+                              kDeltaCoverDtgMetadataBytes,
+                              payload_offset, first_field);
+  payload_offset += kDeltaCoverDtgMetadataBytes;
 #if DELTA_COVER_HAS_IO_STATE_VALUE
   for (size_t field = 0; field < kDeltaCoverIoStateFields; field++) {
-    write_manifest_io_state_field(manifest, field, io_state_offset, first_field);
+    write_manifest_io_state_field(manifest, field, payload_offset, first_field);
   }
 #endif
-  size_t counter_offset = io_state_offset + kDeltaCoverIoStateBytes;
-  write_manifest_counter_field(manifest, "dr_dtg_input_covSum", counter_offset, first_field);
-  counter_offset += COVER_COUNTER_BYTES;
-  write_manifest_counter_field(manifest, "dr_dtg_output_covSum", counter_offset, first_field);
-  counter_offset += COVER_COUNTER_BYTES;
-  write_manifest_counter_field(manifest, "dr_dtg_ctx_covSum", counter_offset, first_field);
-  counter_offset += COVER_COUNTER_BYTES;
-  write_manifest_counter_field(manifest, "dr_dtg_resp_covSum", counter_offset, first_field);
-  counter_offset += COVER_COUNTER_BYTES;
-  write_manifest_counter_field(manifest, "dr_dtg_prop_covSum", counter_offset, first_field);
-  counter_offset += COVER_COUNTER_BYTES;
-  for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    std::string name = "dr_dtg_input_covSum_g" + std::to_string(group);
-    write_manifest_counter_field(manifest, name.c_str(), counter_offset, first_field);
-    counter_offset += COVER_COUNTER_BYTES;
-  }
-  for (size_t group = 0; group < kDeltaCoverNumDtGroups; group++) {
-    std::string name = "dr_dtg_output_covSum_g" + std::to_string(group);
-    write_manifest_counter_field(manifest, name.c_str(), counter_offset, first_field);
-    counter_offset += COVER_COUNTER_BYTES;
-  }
-  write_manifest_counter_field(manifest, "dr_dtg_covSum", counter_offset, first_field);
-  counter_offset += COVER_COUNTER_BYTES;
-  write_manifest_counter_field(manifest, "io_covSum", counter_offset, first_field);
-  counter_offset += COVER_COUNTER_BYTES;
+  payload_offset += kDeltaCoverIoStateBytes;
   write_manifest_scalar_field(manifest, "cover_commit_valid",
                               COVER_COMMIT_VALID_BITS, COVER_COMMIT_VALID_BYTES,
-                              counter_offset, first_field);
-  counter_offset += COVER_COMMIT_VALID_BYTES;
+                              payload_offset, first_field);
+  payload_offset += COVER_COMMIT_VALID_BYTES;
   write_manifest_scalar_field(manifest, "cover_commit_pc",
                               COVER_COMMIT_PC_BITS, COVER_COMMIT_PC_BYTES,
-                              counter_offset, first_field);
-  counter_offset += COVER_COMMIT_PC_BYTES;
+                              payload_offset, first_field);
+  payload_offset += COVER_COMMIT_PC_BYTES;
   write_manifest_scalar_field(manifest, "cover_commit_insn",
                               COVER_COMMIT_INSN_BITS, COVER_COMMIT_INSN_BYTES,
-                              counter_offset, first_field);
-  counter_offset += COVER_COMMIT_INSN_BYTES;
+                              payload_offset, first_field);
+  payload_offset += COVER_COMMIT_INSN_BYTES;
   write_manifest_scalar_field(manifest, "cover_commit_order",
                               COVER_COMMIT_ORDER_BITS, COVER_COMMIT_ORDER_BYTES,
-                              counter_offset, first_field);
+                              payload_offset, first_field);
   manifest << "\n"
            << "  ],\n"
            << "  \"row_bytes\":" << COVER_STATE_ROW_BYTES << ",\n"
