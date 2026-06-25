@@ -23,6 +23,12 @@ import difftest.gateway.GatewayConfig
 import difftest.util.PipelineConnect
 
 object Preprocess {
+  private def fitIndex(idx: UInt, entries: Int): UInt = {
+    require(entries > 0)
+    val width = log2Ceil(entries)
+    if (idx.getWidth > width) idx(width - 1, 0) else idx
+  }
+
   def apply(
     bundles: DecoupledIO[MixedVec[DifftestBundle]],
     config: GatewayConfig,
@@ -79,8 +85,14 @@ object Preprocess {
     val phyVecs = getBundle[DiffPhyVecRegState]("pregs_vrf")
     val commitDatas = commits.zipWithIndex.flatMap { case (c, idx) =>
       val coreID = idx / (commits.length / numCores)
-      val intData = phyInts(coreID).value(c.wpdest)
-      val fpData = if (phyFps.nonEmpty) phyFps(coreID).value(c.wpdest) else 0.U
+      val intPregs = phyInts(coreID)
+      val intData = intPregs.value(fitIndex(c.wpdest, intPregs.numPhyRegs))
+      val fpData = if (phyFps.nonEmpty) {
+        val fpPregs = phyFps(coreID)
+        fpPregs.value(fitIndex(c.wpdest, fpPregs.numPhyRegs))
+      } else {
+        0.U
+      }
       val cd = Wire(new DiffCommitData)
       cd.coreid := c.coreid
       cd.index := c.index
